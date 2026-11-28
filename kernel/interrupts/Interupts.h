@@ -8,6 +8,8 @@ void interrupts_initialize();
 
 bool interrupts_retained();
 
+bool interrupts_is_holding();
+
 void interrupts_enable_holding();
 
 void interrupts_disable_holding();

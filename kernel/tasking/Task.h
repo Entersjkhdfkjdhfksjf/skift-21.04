@@ -29,6 +29,10 @@ struct Task
     TaskEntryPoint entry_point;
     char fpu_registers[512];
 
+    bool has_pending_user_restore;
+    void *pending_user_frame;
+    char pending_fpu_registers[512];
+
     Lock handles_lock{"handles-lock"};
     FsHandle *handles[PROCESS_HANDLE_COUNT];
 
@@ -78,5 +82,9 @@ Result task_sleep(Task *task, int timeout);
 Result task_wait(int task_id, int *exit_value);
 
 BlockerResult task_block(Task *task, Blocker *blocker, Timeout timeout);
+
+void task_request_user_restore(Task *task, const void *user_frame, const char *fpu_registers);
+
+void task_apply_pending_user_restore(Task *task);
 
 void task_dump(Task *task);

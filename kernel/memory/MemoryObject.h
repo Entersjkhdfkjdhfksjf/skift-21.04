@@ -8,6 +8,7 @@ struct MemoryObject
     MemoryRange _range;
 
     int refcount;
+    bool mapped;
 
     auto range() { return _range; }
 };

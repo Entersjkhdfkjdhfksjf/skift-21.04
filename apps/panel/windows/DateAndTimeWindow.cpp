@@ -1,3 +1,4 @@
+#include <abi/Syscalls.h>
 #include <libwidget/Container.h>
 #include <libwidget/Panel.h>
 #include <libwidget/Screen.h>
@@ -17,7 +18,11 @@ DateAndTimeWindow::DateAndTimeWindow()
     opacity(0.85);
 
     on(Event::DISPLAY_SIZE_CHANGED, [this](auto) {
-        bound(Rect{320, root()->compute_size().y()}.centered_within(Screen::bound()).with_y(PanelWindow::HEIGHT));
+        update_window_bound();
+    });
+
+    on(Event::GOT_FOCUS, [this](auto) {
+        refresh_snapshot_list();
     });
 
     root()->layout(VFLOW(8));
@@ -49,7 +54,13 @@ DateAndTimeWindow::DateAndTimeWindow()
     /* --- Snapshots ("Time Travel") ------------------------------------------ */
 
     build_snapshot_section(root());
+    refresh_snapshot_list();
 
+    update_window_bound();
+}
+
+void DateAndTimeWindow::update_window_bound()
+{
     bound(Rect{320, root()->compute_size().y()}.centered_within(Screen::bound()).with_y(PanelWindow::HEIGHT));
 }
 
@@ -57,50 +68,102 @@ void DateAndTimeWindow::build_snapshot_section(Widget *parent)
 {
     new Label(parent, "Time Travel");
 
-    // Deliberately not wired to anything real yet -- there is no snapshot
-    // primitive in the kernel to call into. Label says so outright rather
-    // than pretending to work. See SnapshotInfo above for the shape a real
-    // implementation is expected to produce.
-    auto take_snapshot_button = new Button(parent, Button::OUTLINE, "Take Snapshot (coming soon)");
-    take_snapshot_button->on(Event::ACTION, [](auto) {
-        // Intentionally a no-op for now.
+    auto take_snapshot_button = new Button(parent, Button::OUTLINE, "Take Snapshot");
+    take_snapshot_button->on(Event::ACTION, [this](auto) {
+        SnapshotInfo info{};
+        if (hj_snapshot_take(&info) == SUCCESS)
+        {
+            refresh_snapshot_list();
+        }
     });
 
-    auto snapshot_list = new Panel(parent);
-    snapshot_list->layout(VFLOW(4));
-    snapshot_list->insets(Insetsi(8));
+    _snapshot_list = new Panel(parent);
+    _snapshot_list->layout(VFLOW(4));
+    _snapshot_list->insets(Insetsi(8));
+}
+
+void DateAndTimeWindow::refresh_snapshot_list()
+{
+    _snapshots.clear();
+
+    size_t count = 0;
+    if (hj_snapshot_list(nullptr, 0, &count) == SUCCESS && count > 0)
+    {
+        auto buffer = new SnapshotInfo[count];
+        size_t actual_count = 0;
+
+        if (hj_snapshot_list(buffer, count, &actual_count) == SUCCESS)
+        {
+            size_t limit = actual_count < count ? actual_count : count;
+            for (size_t i = 0; i < limit; i++)
+            {
+                _snapshots.push_back(buffer[i]);
+            }
+        }
+
+        delete[] buffer;
+    }
+
+    rebuild_snapshot_list();
+}
+
+void DateAndTimeWindow::rebuild_snapshot_list()
+{
+    if (_snapshot_list == nullptr)
+    {
+        return;
+    }
+
+    _snapshot_list->clear_children();
 
     if (_snapshots.count() == 0)
     {
-        new Label(snapshot_list, "No snapshots yet.", Anchor::CENTER);
+        new Label(_snapshot_list, "No snapshots yet.", Anchor::CENTER);
     }
     else
     {
-        // Not reachable today -- _snapshots is never populated -- but this
-        // is what listing real entries will look like once Take Snapshot
-        // actually produces a SnapshotInfo: a timestamped row with its own
-        // restore button, one per entry.
         for (size_t i = 0; i < _snapshots.count(); i++)
         {
             auto &snapshot = _snapshots[i];
 
-            auto row = new Container(snapshot_list);
-            row->layout(HFLOW(8));
+            auto row = new Container(_snapshot_list);
+            row->layout(HFLOW(4));
 
             DateTime taken_at = timestamp_to_datetime(snapshot.taken_at);
-            char label_buffer[32];
-            snprintf(label_buffer, sizeof(label_buffer), "%02d:%02d:%02d", taken_at.hour, taken_at.minute, taken_at.second);
+            char label_buffer[48];
+            snprintf(
+                label_buffer,
+                sizeof(label_buffer),
+                "#%d %02d:%02d:%02d (%u p)",
+                snapshot.id,
+                taken_at.hour,
+                taken_at.minute,
+                taken_at.second,
+                static_cast<unsigned int>(snapshot.pages_captured));
 
-            new Label(row, label_buffer);
-            row->flags(Widget::FILL);
+            auto label = new Label(row, label_buffer);
+            label->flags(Widget::FILL);
 
             auto restore_button = new Button(row, Button::TEXT, "Restore");
-            restore_button->on(Event::ACTION, [id = snapshot.id](auto) {
-                __unused(id);
-                // Intentionally a no-op for now.
+            restore_button->on(Event::ACTION, [this, id = snapshot.id](auto) {
+                if (hj_snapshot_restore(id) == SUCCESS)
+                {
+                    refresh_snapshot_list();
+                }
+            });
+
+            auto delete_button = new Button(row, Button::TEXT, "Delete");
+            delete_button->on(Event::ACTION, [this, id = snapshot.id](auto) {
+                if (hj_snapshot_destroy(id) == SUCCESS)
+                {
+                    refresh_snapshot_list();
+                }
             });
         }
     }
+
+    _snapshot_list->should_relayout();
+    update_window_bound();
 }
 
 } // namespace panel

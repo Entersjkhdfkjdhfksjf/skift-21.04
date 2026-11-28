@@ -107,6 +107,13 @@ static Iteration wakeup_task_if_unblocked(void *target, Task *task)
 
     Blocker *blocker = task->blocker;
 
+    if (task->has_pending_user_restore)
+    {
+        blocker->_result = BLOCKER_TIMEOUT;
+        task->state(TASK_STATE_RUNNING);
+        return Iteration::CONTINUE;
+    }
+
     if (blocker->can_unblock(task))
     {
         blocker->on_unblock(task);

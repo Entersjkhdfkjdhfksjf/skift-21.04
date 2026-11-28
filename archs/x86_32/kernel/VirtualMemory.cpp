@@ -36,7 +36,40 @@ void *arch_kernel_address_space()
     return &_kernel_page_directory;
 }
 
-bool arch_virtual_present(void *address_space, uintptr_t virtual_address)
+static MemoryFlags pte_to_memory_flags(const PageTableEntry &entry)
+{
+    MemoryFlags flags = MEMORY_NONE;
+
+    if (entry.User)
+    {
+        flags |= MEMORY_USER;
+    }
+
+    if (!entry.Write)
+    {
+        flags |= MEMORY_READONLY;
+    }
+
+    if (entry.CopyOnWrite)
+    {
+        flags |= MEMORY_COW;
+    }
+
+    return flags;
+}
+
+static void apply_memory_flags(PageTableEntry &entry, MemoryFlags flags)
+{
+    entry.Write = !(flags & MEMORY_READONLY);
+    entry.User = (flags & MEMORY_USER) != 0;
+    entry.CopyOnWrite = (flags & MEMORY_COW) != 0;
+}
+
+bool arch_virtual_inspect(
+    void *address_space,
+    uintptr_t virtual_address,
+    uintptr_t *out_physical_address,
+    MemoryFlags *out_flags)
 {
     ASSERT_INTERRUPTS_RETAINED();
 
@@ -55,34 +88,34 @@ bool arch_virtual_present(void *address_space, uintptr_t virtual_address)
     int page_table_index = PAGE_TABLE_INDEX(virtual_address);
     PageTableEntry &page_table_entry = page_table.entries[page_table_index];
 
-    return page_table_entry.Present;
+    if (!page_table_entry.Present)
+    {
+        return false;
+    }
+
+    if (out_physical_address != nullptr)
+    {
+        *out_physical_address = (page_table_entry.PageFrameNumber * ARCH_PAGE_SIZE) + (virtual_address & 0xfff);
+    }
+
+    if (out_flags != nullptr)
+    {
+        *out_flags = pte_to_memory_flags(page_table_entry);
+    }
+
+    return true;
+}
+
+bool arch_virtual_present(void *address_space, uintptr_t virtual_address)
+{
+    return arch_virtual_inspect(address_space, virtual_address, nullptr, nullptr);
 }
 
 uintptr_t arch_virtual_to_physical(void *address_space, uintptr_t virtual_address)
 {
-    ASSERT_INTERRUPTS_RETAINED();
-
-    auto page_directory = reinterpret_cast<PageDirectory *>(address_space);
-
-    int page_directory_index = PAGE_DIRECTORY_INDEX(virtual_address);
-    PageDirectoryEntry &page_directory_entry = page_directory->entries[page_directory_index];
-
-    if (!page_directory_entry.Present)
-    {
-        return 0;
-    }
-
-    PageTable &page_table = *reinterpret_cast<PageTable *>(page_directory_entry.PageFrameNumber * ARCH_PAGE_SIZE);
-
-    int page_table_index = PAGE_TABLE_INDEX(virtual_address);
-    PageTableEntry &page_table_entry = page_table.entries[page_table_index];
-
-    if (!page_table_entry.Present)
-    {
-        return 0;
-    }
-
-    return (page_table_entry.PageFrameNumber * ARCH_PAGE_SIZE) + (virtual_address & 0xfff);
+    uintptr_t physical_address = 0;
+    arch_virtual_inspect(address_space, virtual_address, &physical_address, nullptr);
+    return physical_address;
 }
 
 Result arch_virtual_map(void *address_space, MemoryRange physical_range, uintptr_t virtual_address, MemoryFlags flags)
@@ -118,12 +151,7 @@ Result arch_virtual_map(void *address_space, MemoryRange physical_range, uintptr
         PageTableEntry &page_table_entry = page_table->entries[page_table_index];
 
         page_table_entry.Present = 1;
-        // Previously hardcoded to 1 unconditionally -- no page in this
-        // kernel had ever been mapped read-only. MEMORY_READONLY is new;
-        // omitting it keeps the old always-writable behavior, so this is
-        // not a behavior change for any existing caller.
-        page_table_entry.Write = !(flags & MEMORY_READONLY);
-        page_table_entry.User = flags & MEMORY_USER;
+        apply_memory_flags(page_table_entry, flags);
         page_table_entry.PageFrameNumber = (physical_range.base() + offset) >> 12;
     }
 
@@ -156,8 +184,7 @@ Result arch_virtual_protect(void *address_space, uintptr_t virtual_address, Memo
         return ERR_BAD_ADDRESS;
     }
 
-    page_table_entry.Write = !(flags & MEMORY_READONLY);
-    page_table_entry.User = flags & MEMORY_USER;
+    apply_memory_flags(page_table_entry, flags);
 
     paging_invalidate_tlb();
 
@@ -239,7 +266,7 @@ void arch_virtual_for_each_present_page(
     void *address_space,
     uintptr_t start,
     uintptr_t end,
-    void (*callback)(void *context, uintptr_t virtual_address, uintptr_t physical_address, bool writable),
+    void (*callback)(void *context, uintptr_t virtual_address, uintptr_t physical_address, MemoryFlags flags),
     void *context)
 {
     ASSERT_INTERRUPTS_RETAINED();
@@ -285,7 +312,7 @@ void arch_virtual_for_each_present_page(
 
             uintptr_t physical_address = page_table_entry.PageFrameNumber * ARCH_PAGE_SIZE;
 
-            callback(context, virtual_address, physical_address, page_table_entry.Write);
+            callback(context, virtual_address, physical_address, pte_to_memory_flags(page_table_entry));
         }
     }
 }

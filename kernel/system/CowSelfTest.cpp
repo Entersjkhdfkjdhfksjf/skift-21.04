@@ -24,7 +24,7 @@ void cow_self_test()
     uintptr_t original_physical = arch_virtual_to_physical(address_space, test_address);
 
     physical_page_retain(original_physical);
-    assert(SUCCESS == arch_virtual_protect(address_space, test_address, MEMORY_READONLY));
+    assert(SUCCESS == arch_virtual_protect(address_space, test_address, MEMORY_READONLY | MEMORY_COW));
     assert(physical_page_refcount(original_physical) == 2);
 
     assert(memory_handle_cow_fault(address_space, test_address));
@@ -52,7 +52,7 @@ void cow_self_test()
 
     uintptr_t physical_2 = arch_virtual_to_physical(address_space, test_address_2);
 
-    assert(SUCCESS == arch_virtual_protect(address_space, test_address_2, MEMORY_READONLY));
+    assert(SUCCESS == arch_virtual_protect(address_space, test_address_2, MEMORY_READONLY | MEMORY_COW));
     assert(physical_page_refcount(physical_2) == 1);
 
     assert(memory_handle_cow_fault(address_space, test_address_2));
@@ -111,11 +111,13 @@ void cow_self_test()
     // Confirm our page is actually recorded, with the correct physical
     // address -- not just that SOME pages got marked.
     bool found = false;
-    list_foreach(SnapshotPageEntry, entry, snapshot->pages)
+    for (size_t i = 0; i < snapshot->page_count; i++)
     {
-        if (entry->virtual_address == snap_page)
+        SnapshotPageEntry &entry = snapshot->entries[i];
+        if (entry.virtual_address == snap_page)
         {
-            assert(entry->physical_address == snap_physical);
+            assert(entry.physical_address == snap_physical);
+            assert(!(entry.flags & MEMORY_READONLY));
             found = true;
         }
     }
@@ -169,7 +171,7 @@ void cow_self_test()
     *((volatile uint32_t *)after_page) = 0x99999999;
     assert(arch_virtual_present(address_space, after_page));
 
-    snapshot_restore(restore_snapshot);
+    assert(SUCCESS == snapshot_restore(restore_snapshot));
 
     // The diverged page is back to its snapshot frame and value.
     assert(arch_virtual_to_physical(address_space, restore_page) == restore_physical);
@@ -196,12 +198,68 @@ void cow_self_test()
 
     logger_info("[COW self-test] snapshot_restore: PASS");
 
+    /* --- Test 6: genuinely read-only page is never turned writable ------ */
+
+    uintptr_t ro_page = 0;
+    assert(SUCCESS == memory_alloc(address_space, ARCH_PAGE_SIZE, MEMORY_USER | MEMORY_CLEAR, &ro_page));
+    *((volatile uint32_t *)ro_page) = 0x13572468;
+    assert(SUCCESS == arch_virtual_protect(address_space, ro_page, MEMORY_USER | MEMORY_READONLY));
+
+    assert(!memory_handle_cow_fault(address_space, ro_page));
+
+    Snapshot *ro_snapshot = snapshot_take(address_space);
+    MemoryFlags ro_flags = MEMORY_NONE;
+    assert(arch_virtual_inspect(address_space, ro_page, nullptr, &ro_flags));
+    assert((ro_flags & MEMORY_READONLY) != 0);
+    assert((ro_flags & MEMORY_COW) == 0);
+    assert(!memory_handle_cow_fault(address_space, ro_page));
+
+    assert(SUCCESS == snapshot_restore(ro_snapshot));
+    assert(arch_virtual_inspect(address_space, ro_page, nullptr, &ro_flags));
+    assert((ro_flags & MEMORY_READONLY) != 0);
+    assert((ro_flags & MEMORY_COW) == 0);
+    assert(!memory_handle_cow_fault(address_space, ro_page));
+
+    snapshot_destroy(ro_snapshot);
+
+    logger_info("[COW self-test] genuine read-only preservation: PASS");
+
+    /* --- Test 7: stacked snapshots preserve original writability -------- */
+
+    uintptr_t stack_page = 0;
+    assert(SUCCESS == memory_alloc(address_space, ARCH_PAGE_SIZE, MEMORY_USER | MEMORY_CLEAR, &stack_page));
+    *((volatile uint32_t *)stack_page) = 0xCAFEBABE;
+    uintptr_t stack_physical = arch_virtual_to_physical(address_space, stack_page);
+
+    Snapshot *snap1 = snapshot_take(address_space);
+    Snapshot *snap2 = snapshot_take(address_space);
+    assert(physical_page_refcount(stack_physical) == 3);
+
+    assert(memory_handle_cow_fault(address_space, stack_page));
+    *((volatile uint32_t *)stack_page) = 0xDEAD0001;
+    assert(physical_page_refcount(stack_physical) == 2);
+
+    assert(SUCCESS == snapshot_restore(snap2));
+    assert(*((volatile uint32_t *)stack_page) == 0xCAFEBABE);
+    assert(memory_handle_cow_fault(address_space, stack_page));
+    *((volatile uint32_t *)stack_page) = 0xDEAD0002;
+
+    assert(SUCCESS == snapshot_restore(snap1));
+    assert(*((volatile uint32_t *)stack_page) == 0xCAFEBABE);
+
+    snapshot_destroy(snap2);
+    snapshot_destroy(snap1);
+
+    logger_info("[COW self-test] stacked snapshots: PASS");
+
     memory_free(address_space, MemoryRange{test_address, ARCH_PAGE_SIZE});
     memory_free(address_space, MemoryRange{test_address_2, ARCH_PAGE_SIZE});
     memory_free(address_space, MemoryRange{user_page_1, ARCH_PAGE_SIZE});
     memory_free(address_space, MemoryRange{user_page_2, ARCH_PAGE_SIZE});
     memory_free(address_space, MemoryRange{snap_page, ARCH_PAGE_SIZE});
     memory_free(address_space, MemoryRange{restore_page, ARCH_PAGE_SIZE});
+    memory_free(address_space, MemoryRange{ro_page, ARCH_PAGE_SIZE});
+    memory_free(address_space, MemoryRange{stack_page, ARCH_PAGE_SIZE});
 
     logger_info("[COW self-test] ALL TESTS PASSED");
 }

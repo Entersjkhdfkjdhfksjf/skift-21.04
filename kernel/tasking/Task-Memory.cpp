@@ -29,6 +29,23 @@ static void kill_me_if_too_greedy(Task *task, size_t size)
     }
 }
 
+static void retain_memory_object_pages_if_already_mapped(MemoryObject *memory_object)
+{
+    if (!memory_object->mapped)
+    {
+        // Transfer initial refcount=1 from physical_alloc() to this first mapping.
+        memory_object->mapped = true;
+        return;
+    }
+
+    MemoryRange range = memory_object->range();
+
+    for (size_t i = 0; i < range.page_count(); i++)
+    {
+        physical_page_retain(range.base() + i * ARCH_PAGE_SIZE);
+    }
+}
+
 MemoryMapping *task_memory_mapping_create(Task *task, MemoryObject *memory_object)
 {
     InterruptsRetainer retainer;
@@ -38,6 +55,8 @@ MemoryMapping *task_memory_mapping_create(Task *task, MemoryObject *memory_objec
     memory_mapping->object = memory_object_ref(memory_object);
     memory_mapping->address = arch_virtual_alloc(task->address_space, memory_object->range(), MEMORY_USER).base();
     memory_mapping->size = memory_object->range().size();
+
+    retain_memory_object_pages_if_already_mapped(memory_object);
 
     list_pushback(task->memory_mapping, memory_mapping);
 
@@ -55,6 +74,7 @@ MemoryMapping *task_memory_mapping_create_at(Task *task, MemoryObject *memory_ob
     memory_mapping->size = memory_object->range().size();
 
     assert(SUCCESS == arch_virtual_map(task->address_space, memory_object->range(), address, MEMORY_USER));
+    retain_memory_object_pages_if_already_mapped(memory_object);
 
     list_pushback(task->memory_mapping, memory_mapping);
 
@@ -65,7 +85,18 @@ void task_memory_mapping_destroy(Task *task, MemoryMapping *memory_mapping)
 {
     InterruptsRetainer retainer;
 
-    arch_virtual_free(task->address_space, (MemoryRange){memory_mapping->address, memory_mapping->size});
+    for (size_t offset = 0; offset < memory_mapping->size; offset += ARCH_PAGE_SIZE)
+    {
+        uintptr_t virtual_address = memory_mapping->address + offset;
+
+        if (arch_virtual_present(task->address_space, virtual_address))
+        {
+            uintptr_t physical_address = arch_virtual_to_physical(task->address_space, virtual_address);
+            arch_virtual_free(task->address_space, MemoryRange{virtual_address, ARCH_PAGE_SIZE});
+            physical_free(MemoryRange{physical_address, ARCH_PAGE_SIZE});
+        }
+    }
+
     memory_object_deref(memory_mapping->object);
 
     list_remove(task->memory_mapping, memory_mapping);

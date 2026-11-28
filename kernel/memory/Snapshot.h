@@ -1,88 +1,77 @@
 #pragma once
 
+#include <abi/Memory.h>
 #include <libsystem/Common.h>
+#include <libsystem/Result.h>
 #include <libsystem/Time.h>
-#include <libsystem/utils/List.h>
+
+struct MemoryObject;
+struct Task;
 
 // One page's record within a Snapshot: which virtual address pointed at
-// which physical frame at the moment the snapshot was taken. This is the
-// piece that was missing before -- memory_mark_address_space_cow() makes
-// it SAFE for a snapshot to exist, but doesn't remember anything; a
-// Snapshot's page list is what actually makes restoration possible later
-// (restoration itself isn't built yet -- this is the data it will need
-// once it is).
+// which physical frame at the moment the snapshot was taken, along with
+// the page's original protection flags (before COW marking).
 struct SnapshotPageEntry
 {
     uintptr_t virtual_address;
     uintptr_t physical_address;
+    MemoryFlags flags;
+};
+
+// Mirrors a Task's MemoryMapping entry at snapshot time so task->memory_mapping
+// stays consistent with the restored page tables across alloc/free/restore.
+struct SnapshotMappingEntry
+{
+    MemoryObject *object;
+    uintptr_t address;
+    size_t size;
 };
 
 struct Snapshot
 {
     int id;
     TimeStamp taken_at;
+    int task_id; // -1 if unbound (e.g., raw address-space self-test)
     void *address_space;
-    List *pages; // List<SnapshotPageEntry*>
+    SnapshotPageEntry *entries; // sorted in ascending virtual_address order
+    size_t page_count;
+    size_t page_capacity;
+    SnapshotMappingEntry *mappings;
+    size_t mapping_count;
 };
 
 // Marks every currently-writable, present page in address_space's user
-// region as copy-on-write (same underlying mechanism as
-// memory_mark_address_space_cow()) AND records each one's
-// {virtual_address, physical_address} pair, so this snapshot can (once
-// restoration exists) actually be restored -- unlike
-// memory_mark_address_space_cow() alone, which makes it safe for
-// something else to reference these pages without recording what that
-// something else would need in order to ever be restored.
+// region as copy-on-write and records each present page's
+// {virtual_address, physical_address, original_flags} tuple.
 //
 // Never returns nullptr; an address space with no present user pages yet
-// just produces a Snapshot with an empty page list, which is valid, not
-// an error.
+// produces a Snapshot with page_count == 0, which is valid.
 Snapshot *snapshot_take(void *address_space);
 
-// Releases this snapshot's reference on every physical frame it
-// recorded and frees the Snapshot itself. Does not touch the live
-// address space's mappings at all -- only gives up this snapshot's own
-// claim on the frames it was keeping alive. If nothing else references a
-// given frame anymore, it becomes available for reuse; if the live
-// mapping (or another snapshot) still does, it survives.
+// Task-bound variant of snapshot_take(): ties the snapshot to task->id
+// and captures task->memory_mapping metadata alongside user pages.
+Snapshot *snapshot_take_task(Task *task);
+
+// Releases this snapshot's reference on every physical frame and
+// MemoryObject it recorded and frees the Snapshot itself. Does not touch
+// the live address space's mappings.
 void snapshot_destroy(Snapshot *snapshot);
 
-// Restores address_space's user memory to exactly the state recorded in
-// snapshot. Three things happen:
-//
-//   1. Every page the snapshot recorded is remapped back to the physical
-//      frame it pointed at then -- read-only, so the restored state is
-//      itself COW-protected and the snapshot stays valid for a future
-//      restore. Where the live mapping had diverged (COW gave it a
-//      private copy), its reference on that private copy is released.
-//   2. Pages that exist live but are ABSENT from the snapshot (allocated
-//      after it was taken) are unmapped and their frames released --
-//      otherwise the restored state would carry leftovers from a future
-//      that no longer happened.
-//   3. The snapshot takes a fresh reference on every frame it restored,
-//      so it remains independently valid afterward and can be restored
-//      again later.
+// Restores address_space's user memory (and task->memory_mapping if bound
+// to a Task) to the state recorded in snapshot. Returns ERR_NO_SUCH_TASK
+// if the bound task has exited or been invalidated.
 //
 // The snapshot is NOT consumed -- call snapshot_destroy() separately when
 // it's genuinely no longer wanted.
-//
-// Only touches memory. Kernel-side state (the task table, open handles,
-// IPC connections, timers) is untouched, so this alone is not yet a full
-// "revert the system" -- that's the next piece of work.
-void snapshot_restore(Snapshot *snapshot);
+Result snapshot_restore(Snapshot *snapshot);
+
+// Releases pinned frames and MemoryObjects for any snapshots bound to
+// task when task is destroyed, invalidating them safely without freeing
+// the Snapshot shell before its owner calls snapshot_destroy().
+void snapshot_on_task_destroy(Task *task);
 
 // Marks every currently-writable, present page in address_space's user
-// region as copy-on-write: retains an extra reference
-// (physical_page_retain()) on each physical frame and marks writable
-// ones read-only (arch_virtual_protect()), so the next write to any of
-// them transparently triggers memory_handle_cow_fault() instead of
-// corrupting whatever this call was meant to protect.
-//
-// Lower-level than snapshot_take() -- doesn't record anything, so there's
-// no way to know afterward which pages were marked, or restore them.
-// Kept for cow_self_test()'s existing coverage of the marking mechanism
-// in isolation; snapshot_take() is what anything building real
-// snapshot/restore functionality should actually use.
-//
-// Returns the number of pages marked. 0 is a valid result, not an error.
+// region as copy-on-write (MEMORY_READONLY | MEMORY_COW) and retains an
+// extra physical reference. Kept for cow_self_test()'s isolated marking
+// coverage; real callers should use snapshot_take() / snapshot_take_task().
 size_t memory_mark_address_space_cow(void *address_space);

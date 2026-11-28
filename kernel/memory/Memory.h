@@ -26,11 +26,12 @@ Result memory_free(void *address_space, MemoryRange range);
 
 // Attempts to resolve a page fault as a copy-on-write fault.
 //
-// If faulting_address falls on a page that's currently mapped and
-// read-only: when something else still references the underlying
+// If faulting_address falls on a page that's currently mapped and marked
+// MEMORY_COW: when something else still references the underlying
 // physical frame (physical_page_refcount() > 1 -- e.g. a snapshot),
 // allocates a fresh physical page, copies the old page's contents into
-// it, remaps faulting_address onto the new page as writable, and
+// it, remaps faulting_address onto the new page as writable (clearing
+// MEMORY_READONLY and MEMORY_COW while preserving MEMORY_USER), and
 // releases this address space's reference on the original frame. When
 // nothing else references it (refcount == 1, e.g. the snapshot that
 // made it read-only was since discarded), skips the copy entirely and
@@ -38,6 +39,6 @@ Result memory_free(void *address_space, MemoryRange range);
 //
 // Returns true if the fault was resolved this way (safe to resume
 // execution at the faulting instruction) or false if faulting_address
-// isn't even mapped, meaning this wasn't a COW-resolvable fault at all
-// -- the caller should fall through to normal fault handling.
+// isn't mapped or isn't marked MEMORY_COW -- the caller should fall
+// through to normal fault handling.
 bool memory_handle_cow_fault(void *address_space, uintptr_t faulting_address);

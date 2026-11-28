@@ -6,6 +6,7 @@
 #include "archs/VirtualMemory.h"
 
 #include "kernel/interrupts/Interupts.h"
+#include "kernel/memory/Snapshot.h"
 #include "kernel/scheduling/Scheduler.h"
 #include "kernel/system/System.h"
 #include "kernel/tasking/Task-Handles.h"
@@ -162,6 +163,7 @@ void task_destroy(Task *task)
     task->state(TASK_STATE_NONE);
 
     list_remove(_tasks, task);
+    snapshot_on_task_destroy(task);
 
     interrupts_release();
 
@@ -182,6 +184,9 @@ void task_destroy(Task *task)
     {
         arch_address_space_destroy(task->address_space);
     }
+
+    free(task->pending_user_frame);
+    task->pending_user_frame = nullptr;
 
     free(task);
 }
@@ -334,6 +339,54 @@ BlockerResult task_block(Task *task, Blocker *blocker, Timeout timeout)
     delete blocker;
 
     return result;
+}
+
+void task_request_user_restore(Task *task, const void *user_frame, const char *fpu_registers)
+{
+    ASSERT_INTERRUPTS_RETAINED();
+
+    if (task->state() == TASK_STATE_RUNNING &&
+        task != scheduler_running() &&
+        arch_task_is_at_user_boundary(task))
+    {
+        arch_restore_user_context(task, user_frame);
+        memcpy(task->fpu_registers, fpu_registers, sizeof(task->fpu_registers));
+        task->has_pending_user_restore = false;
+        return;
+    }
+
+    size_t frame_size = arch_user_context_size();
+    if (task->pending_user_frame == nullptr)
+    {
+        task->pending_user_frame = malloc(frame_size);
+        assert(task->pending_user_frame != nullptr);
+    }
+
+    memcpy(task->pending_user_frame, user_frame, frame_size);
+    memcpy(task->pending_fpu_registers, fpu_registers, sizeof(task->pending_fpu_registers));
+    task->has_pending_user_restore = true;
+
+    if (task->state() == TASK_STATE_BLOCKED && task->blocker != nullptr)
+    {
+        task->blocker->_result = BLOCKER_TIMEOUT;
+        task->state(TASK_STATE_RUNNING);
+    }
+}
+
+void task_apply_pending_user_restore(Task *task)
+{
+    if (!task->has_pending_user_restore || task->pending_user_frame == nullptr)
+    {
+        return;
+    }
+
+    arch_restore_user_context(task, task->pending_user_frame);
+    memcpy(task->fpu_registers, task->pending_fpu_registers, sizeof(task->fpu_registers));
+    arch_load_context(task);
+
+    free(task->pending_user_frame);
+    task->pending_user_frame = nullptr;
+    task->has_pending_user_restore = false;
 }
 
 void task_dump(Task *task)

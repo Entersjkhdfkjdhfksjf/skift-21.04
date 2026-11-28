@@ -8,48 +8,53 @@
 #include <abi/Handle.h>
 #include <abi/IOCall.h>
 #include <abi/Launchpad.h>
+#include <abi/Snapshot.h>
 #include <abi/System.h>
 
-#define SYSCALL_LIST(__ENTRY)     \
-    __ENTRY(HJ_PROCESS_THIS)      \
-    __ENTRY(HJ_PROCESS_NAME)      \
-    __ENTRY(HJ_PROCESS_LAUNCH)    \
-    __ENTRY(HJ_PROCESS_CLONE)     \
-    __ENTRY(HJ_PROCESS_EXIT)      \
-    __ENTRY(HJ_PROCESS_CANCEL)    \
-    __ENTRY(HJ_PROCESS_SLEEP)     \
-    __ENTRY(HJ_PROCESS_WAIT)      \
-    __ENTRY(HJ_MEMORY_ALLOC)      \
-    __ENTRY(HJ_MEMORY_MAP)        \
-    __ENTRY(HJ_MEMORY_FREE)       \
-    __ENTRY(HJ_MEMORY_INCLUDE)    \
-    __ENTRY(HJ_MEMORY_GET_HANDLE) \
-    __ENTRY(HJ_FILESYSTEM_LINK)   \
-    __ENTRY(HJ_FILESYSTEM_UNLINK) \
-    __ENTRY(HJ_FILESYSTEM_RENAME) \
-    __ENTRY(HJ_FILESYSTEM_MKPIPE) \
-    __ENTRY(HJ_FILESYSTEM_MKDIR)  \
-    __ENTRY(HJ_SYSTEM_INFO)       \
-    __ENTRY(HJ_SYSTEM_STATUS)     \
-    __ENTRY(HJ_SYSTEM_TIME)       \
-    __ENTRY(HJ_SYSTEM_TICKS)      \
-    __ENTRY(HJ_SYSTEM_REBOOT)     \
-    __ENTRY(HJ_SYSTEM_SHUTDOWN)   \
-    __ENTRY(HJ_HANDLE_OPEN)       \
-    __ENTRY(HJ_HANDLE_CLOSE)      \
-    __ENTRY(HJ_HANDLE_REOPEN)     \
-    __ENTRY(HJ_HANDLE_COPY)       \
-    __ENTRY(HJ_HANDLE_POLL)       \
-    __ENTRY(HJ_HANDLE_READ)       \
-    __ENTRY(HJ_HANDLE_WRITE)      \
-    __ENTRY(HJ_HANDLE_CALL)       \
-    __ENTRY(HJ_HANDLE_SEEK)       \
-    __ENTRY(HJ_HANDLE_TELL)       \
-    __ENTRY(HJ_HANDLE_STAT)       \
-    __ENTRY(HJ_HANDLE_CONNECT)    \
-    __ENTRY(HJ_HANDLE_ACCEPT)     \
-    __ENTRY(HJ_CREATE_PIPE)       \
-    __ENTRY(HJ_CREATE_TERM)
+#define SYSCALL_LIST(__ENTRY)       \
+    __ENTRY(HJ_PROCESS_THIS)        \
+    __ENTRY(HJ_PROCESS_NAME)        \
+    __ENTRY(HJ_PROCESS_LAUNCH)      \
+    __ENTRY(HJ_PROCESS_CLONE)       \
+    __ENTRY(HJ_PROCESS_EXIT)        \
+    __ENTRY(HJ_PROCESS_CANCEL)      \
+    __ENTRY(HJ_PROCESS_SLEEP)       \
+    __ENTRY(HJ_PROCESS_WAIT)        \
+    __ENTRY(HJ_MEMORY_ALLOC)        \
+    __ENTRY(HJ_MEMORY_MAP)          \
+    __ENTRY(HJ_MEMORY_FREE)         \
+    __ENTRY(HJ_MEMORY_INCLUDE)      \
+    __ENTRY(HJ_MEMORY_GET_HANDLE)   \
+    __ENTRY(HJ_FILESYSTEM_LINK)     \
+    __ENTRY(HJ_FILESYSTEM_UNLINK)   \
+    __ENTRY(HJ_FILESYSTEM_RENAME)   \
+    __ENTRY(HJ_FILESYSTEM_MKPIPE)   \
+    __ENTRY(HJ_FILESYSTEM_MKDIR)    \
+    __ENTRY(HJ_SYSTEM_INFO)         \
+    __ENTRY(HJ_SYSTEM_STATUS)       \
+    __ENTRY(HJ_SYSTEM_TIME)         \
+    __ENTRY(HJ_SYSTEM_TICKS)        \
+    __ENTRY(HJ_SYSTEM_REBOOT)       \
+    __ENTRY(HJ_SYSTEM_SHUTDOWN)     \
+    __ENTRY(HJ_HANDLE_OPEN)         \
+    __ENTRY(HJ_HANDLE_CLOSE)        \
+    __ENTRY(HJ_HANDLE_REOPEN)       \
+    __ENTRY(HJ_HANDLE_COPY)         \
+    __ENTRY(HJ_HANDLE_POLL)         \
+    __ENTRY(HJ_HANDLE_READ)         \
+    __ENTRY(HJ_HANDLE_WRITE)        \
+    __ENTRY(HJ_HANDLE_CALL)         \
+    __ENTRY(HJ_HANDLE_SEEK)         \
+    __ENTRY(HJ_HANDLE_TELL)         \
+    __ENTRY(HJ_HANDLE_STAT)         \
+    __ENTRY(HJ_HANDLE_CONNECT)      \
+    __ENTRY(HJ_HANDLE_ACCEPT)       \
+    __ENTRY(HJ_CREATE_PIPE)         \
+    __ENTRY(HJ_CREATE_TERM)         \
+    __ENTRY(HJ_SNAPSHOT_TAKE)       \
+    __ENTRY(HJ_SNAPSHOT_LIST)       \
+    __ENTRY(HJ_SNAPSHOT_RESTORE)    \
+    __ENTRY(HJ_SNAPSHOT_DESTROY)
 
 #define SYSCALL_ENUM_ENTRY(__entry) __entry,
 
@@ -154,5 +159,10 @@ Result hj_handle_tell(int handle, Whence whence, int *offset);
 Result hj_handle_stat(int handle, FileState *state);
 Result hj_handle_connect(int *handle, const char *raw_path, size_t size);
 Result hj_handle_accept(int handle, int *connection_handle);
+
+Result hj_snapshot_take(SnapshotInfo *out_info);
+Result hj_snapshot_list(SnapshotInfo *out_list, size_t max_count, size_t *out_count);
+Result hj_snapshot_restore(int id);
+Result hj_snapshot_destroy(int id);
 
 __END_HEADER

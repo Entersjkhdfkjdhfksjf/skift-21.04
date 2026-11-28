@@ -9,6 +9,7 @@
 #include "kernel/filesystem/Filesystem.h"
 #include "kernel/interrupts/Interupts.h"
 #include "kernel/scheduling/Scheduler.h"
+#include "kernel/system/SessionSnapshot.h"
 #include "kernel/system/System.h"
 #include "kernel/tasking/Syscalls.h"
 #include "kernel/tasking/Task-Handles.h"
@@ -594,6 +595,55 @@ Result hj_handle_accept(int handle, int *connection_handle)
     }
 }
 
+/* --- Snapshots ("Time Travel") -------------------------------------------- */
+
+Result hj_snapshot_take(SnapshotInfo *out_info)
+{
+    if (out_info != nullptr && !syscall_validate_ptr((uintptr_t)out_info, sizeof(SnapshotInfo)))
+    {
+        return ERR_BAD_ADDRESS;
+    }
+
+    SnapshotInfo local_info{};
+    Result result = session_snapshot_take(&local_info);
+
+    if (result == SUCCESS && out_info != nullptr)
+    {
+        *out_info = local_info;
+    }
+
+    return result;
+}
+
+Result hj_snapshot_list(SnapshotInfo *out_list, size_t max_count, size_t *out_count)
+{
+    if (!syscall_validate_ptr((uintptr_t)out_count, sizeof(size_t)))
+    {
+        return ERR_BAD_ADDRESS;
+    }
+
+    if (max_count > 0 &&
+        (max_count > (static_cast<size_t>(-1) / sizeof(SnapshotInfo)) ||
+         !syscall_validate_ptr((uintptr_t)out_list, max_count * sizeof(SnapshotInfo))))
+    {
+        return ERR_BAD_ADDRESS;
+    }
+
+    *out_count = session_snapshot_list(out_list, max_count);
+
+    return SUCCESS;
+}
+
+Result hj_snapshot_restore(int id)
+{
+    return session_snapshot_restore(id);
+}
+
+Result hj_snapshot_destroy(int id)
+{
+    return session_snapshot_destroy(id);
+}
+
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wcast-function-type"
 
@@ -637,6 +687,10 @@ static SyscallHandler syscalls[__SYSCALL_COUNT] = {
     [HJ_HANDLE_ACCEPT] = reinterpret_cast<SyscallHandler>(hj_handle_accept),
     [HJ_CREATE_PIPE] = reinterpret_cast<SyscallHandler>(hj_create_pipe),
     [HJ_CREATE_TERM] = reinterpret_cast<SyscallHandler>(hj_create_term),
+    [HJ_SNAPSHOT_TAKE] = reinterpret_cast<SyscallHandler>(hj_snapshot_take),
+    [HJ_SNAPSHOT_LIST] = reinterpret_cast<SyscallHandler>(hj_snapshot_list),
+    [HJ_SNAPSHOT_RESTORE] = reinterpret_cast<SyscallHandler>(hj_snapshot_restore),
+    [HJ_SNAPSHOT_DESTROY] = reinterpret_cast<SyscallHandler>(hj_snapshot_destroy),
 };
 
 #pragma GCC diagnostic pop

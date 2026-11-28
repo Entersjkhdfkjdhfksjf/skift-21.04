@@ -1,4 +1,5 @@
 #include <libsystem/Assert.h>
+#include <libsystem/core/CString.h>
 #include <libsystem/core/Plugs.h>
 
 #include "archs/x86/kernel/COM.h"
@@ -18,6 +19,7 @@
 #include "kernel/graphics/EarlyConsole.h"
 #include "kernel/graphics/Graphics.h"
 #include "kernel/system/System.h"
+#include "kernel/tasking/Task.h"
 
 void arch_disable_interrupts() { cli(); }
 
@@ -75,6 +77,47 @@ void arch_task_go(Task *task)
 
         task_kernel_stack_push(task, &stackframe, sizeof(InterruptStackFrame));
     }
+}
+
+static UserInterruptStackFrame *task_top_user_frame(Task *task)
+{
+    return reinterpret_cast<UserInterruptStackFrame *>(
+        (uintptr_t)task->kernel_stack + PROCESS_STACK_SIZE - sizeof(UserInterruptStackFrame));
+}
+
+size_t arch_user_context_size()
+{
+    return sizeof(UserInterruptStackFrame);
+}
+
+bool arch_task_is_at_user_boundary(Task *task)
+{
+    return task->kernel_stack_pointer == reinterpret_cast<uintptr_t>(task_top_user_frame(task));
+}
+
+void arch_capture_user_context(Task *task, void *out_frame, bool is_caller)
+{
+    auto frame = reinterpret_cast<UserInterruptStackFrame *>(out_frame);
+    memcpy(frame, task_top_user_frame(task), sizeof(UserInterruptStackFrame));
+
+    if (is_caller)
+    {
+        // Calling task invoked snapshot_take via int 0x80; when restored,
+        // resume right after int 0x80 with SUCCESS.
+        frame->eax = SUCCESS;
+    }
+    else if (frame->intno == 128)
+    {
+        // Other tasks blocked/running inside a syscall still hold their
+        // original syscall number & arguments; rewind EIP by 2 bytes so
+        // they cleanly re-execute `int $0x80` on restore.
+        frame->eip -= 2;
+    }
+}
+
+void arch_restore_user_context(Task *task, const void *in_frame)
+{
+    memcpy(task_top_user_frame(task), in_frame, sizeof(UserInterruptStackFrame));
 }
 
 size_t arch_debug_write(const void *buffer, size_t size) { return com_write(COM1, buffer, size); }

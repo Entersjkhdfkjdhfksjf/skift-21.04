@@ -9,6 +9,7 @@
 #include "kernel/system/System.h"
 #include "kernel/tasking/Syscalls.h"
 
+#include "archs/VirtualMemory.h"
 #include "archs/x86/kernel/PIC.h"
 #include "archs/x86_64/kernel/Interrupts.h"
 #include "archs/x86_64/kernel/x86_64.h"
@@ -59,20 +60,32 @@ extern "C" uint32_t interrupts_handler(uintptr_t esp, InterruptStackFrame stackf
     if (stackframe.intno < 32)
     {
         if (stackframe.intno == 14 &&
-            stackframe.cs == 0x1B &&
             (stackframe.err & (PAGE_FAULT_ERR_PRESENT | PAGE_FAULT_ERR_WRITE)) == (PAGE_FAULT_ERR_PRESENT | PAGE_FAULT_ERR_WRITE))
         {
-            // A write to a page that IS mapped but isn't writable -- the
-            // exact shape a copy-on-write fault has. Only attempted for
-            // userspace faults (cs == 0x1B); a kernel-mode write to a
-            // read-only page is always a real bug, never a COW page --
-            // the kernel itself never touches user COW mappings directly.
-            if (memory_handle_cow_fault(scheduler_running()->address_space, CR2()))
+            // A write to a page that IS mapped but isn't writable -- may be
+            // a COW page (from userspace OR from a kernel syscall writing into
+            // a user buffer). memory_handle_cow_fault() checks the PTE's
+            // MEMORY_COW bit, so genuinely read-only pages fall through to
+            // normal exception/panic handling.
+            bool was_holding = interrupts_is_holding();
+            if (was_holding)
             {
-                // Resolved -- the faulting instruction is safe to
-                // re-execute as-is, so return here rather than falling
-                // through to the exception handling below.
-                pic_ack(stackframe.intno);
+                interrupts_disable_holding();
+            }
+
+            void *address_space = scheduler_running()
+                                      ? scheduler_running()->address_space
+                                      : arch_kernel_address_space();
+
+            bool resolved = memory_handle_cow_fault(address_space, CR2());
+
+            if (was_holding)
+            {
+                interrupts_enable_holding();
+            }
+
+            if (resolved)
+            {
                 return esp;
             }
         }
@@ -147,14 +160,20 @@ extern "C" uint32_t interrupts_handler(uintptr_t esp, InterruptStackFrame stackf
 
             *((int *)stackframe.ebx) = child->id;
 
+            cli();
             stackframe.eax = SUCCESS;
         }
         else
         {
-            stackframe.eax = task_do_syscall((Syscall)stackframe.eax, stackframe.ebx, stackframe.ecx, stackframe.edx, stackframe.esi, stackframe.edi);
+            uint32_t result = task_do_syscall((Syscall)stackframe.eax, stackframe.ebx, stackframe.ecx, stackframe.edx, stackframe.esi, stackframe.edi);
+            cli();
+            stackframe.eax = result;
         }
 
-        cli();
+        if (scheduler_running()->has_pending_user_restore)
+        {
+            task_apply_pending_user_restore(scheduler_running());
+        }
     }
 
     pic_ack(stackframe.intno);

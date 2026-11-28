@@ -20,6 +20,11 @@ bool interrupts_retained()
     return !_holded || _depth > 0;
 }
 
+bool interrupts_is_holding()
+{
+    return _holded;
+}
+
 void interrupts_enable_holding()
 {
     _holded = true;

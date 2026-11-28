@@ -96,7 +96,10 @@ ResultOr<size_t> FsHandle::read(void *buffer, size_t size)
         return ERR_WRITE_ONLY_STREAM;
     }
 
-    task_block(scheduler_running(), new BlockerRead(this), -1);
+    if (task_block(scheduler_running(), new BlockerRead(this), -1) != BLOCKER_UNBLOCKED)
+    {
+        return TIMEOUT;
+    }
 
     auto result_or_read = _node->read(*this, buffer, size);
 
@@ -119,8 +122,11 @@ ResultOr<size_t> FsHandle::write(const void *buffer, size_t size)
         return ERR_READ_ONLY_STREAM;
     }
 
-    auto attemp_a_write = [&](const void *buffer, size_t size) {
-        task_block(scheduler_running(), new BlockerWrite(this), -1);
+    auto attemp_a_write = [&](const void *buffer, size_t size) -> ResultOr<size_t> {
+        if (task_block(scheduler_running(), new BlockerWrite(this), -1) != BLOCKER_UNBLOCKED)
+        {
+            return TIMEOUT;
+        }
 
         if (has_flag(OPEN_APPEND))
         {
@@ -245,7 +251,10 @@ Result FsHandle::stat(FileState *stat)
 
 ResultOr<FsHandle *> FsHandle::accept()
 {
-    task_block(scheduler_running(), new BlockerAccept(_node), -1);
+    if (task_block(scheduler_running(), new BlockerAccept(_node), -1) != BLOCKER_UNBLOCKED)
+    {
+        return TIMEOUT;
+    }
 
     auto connection_or_result = _node->accept();
 

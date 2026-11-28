@@ -24,6 +24,7 @@ MemoryObject *memory_object_create(size_t size)
 
     memory_object->id = _memory_object_id++;
     memory_object->refcount = 1;
+    memory_object->mapped = false;
     memory_object->_range = physical_alloc(size);
 
     list_pushback(_memory_objects, memory_object);
@@ -35,7 +36,11 @@ void memory_object_destroy(MemoryObject *memory_object)
 {
     list_remove(_memory_objects, memory_object);
 
-    physical_free(memory_object->range());
+    if (!memory_object->mapped)
+    {
+        physical_free(memory_object->range());
+    }
+
     free(memory_object);
 }
 

@@ -18,6 +18,14 @@ void arch_load_context(Task *task);
 
 void arch_task_go(Task *task);
 
+size_t arch_user_context_size();
+
+bool arch_task_is_at_user_boundary(Task *task);
+
+void arch_capture_user_context(Task *task, void *out_frame, bool is_caller);
+
+void arch_restore_user_context(Task *task, const void *in_frame);
+
 size_t arch_debug_write(const void *buffer, size_t size);
 
 TimeStamp arch_get_time();

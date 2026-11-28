@@ -221,3 +221,23 @@ Result hj_handle_accept(int handle, int *connection_handle)
         (uintptr_t)handle,
         (uintptr_t)connection_handle);
 }
+
+Result hj_snapshot_take(SnapshotInfo *out_info)
+{
+    return __syscall(HJ_SNAPSHOT_TAKE, (uintptr_t)out_info);
+}
+
+Result hj_snapshot_list(SnapshotInfo *out_list, size_t max_count, size_t *out_count)
+{
+    return __syscall(HJ_SNAPSHOT_LIST, (uintptr_t)out_list, (uintptr_t)max_count, (uintptr_t)out_count);
+}
+
+Result hj_snapshot_restore(int id)
+{
+    return __syscall(HJ_SNAPSHOT_RESTORE, (uintptr_t)id);
+}
+
+Result hj_snapshot_destroy(int id)
+{
+    return __syscall(HJ_SNAPSHOT_DESTROY, (uintptr_t)id);
+}

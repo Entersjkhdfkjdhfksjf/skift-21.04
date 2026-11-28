@@ -22,12 +22,16 @@ union __packed PageTableEntry
         bool Accessed : 1;
         bool Dirty : 1;
         bool Pat : 1;
-        uint32_t Ignored : 4;
+        bool Global : 1;
+        bool CopyOnWrite : 1;
+        uint32_t Ignored : 2;
         uint32_t PageFrameNumber : 20;
     };
 
     uint32_t as_uint;
 };
+
+static_assert(sizeof(PageTableEntry) == sizeof(uint32_t));
 
 struct __packed PageTable
 {
