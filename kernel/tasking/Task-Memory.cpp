@@ -3,6 +3,7 @@
 #include "archs/VirtualMemory.h"
 
 #include "kernel/interrupts/Interupts.h"
+#include "kernel/memory/Physical.h"
 #include "kernel/tasking/Task-Handles.h"
 #include "kernel/tasking/Task-Memory.h"
 
